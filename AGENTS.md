@@ -1,12 +1,14 @@
 # AGENTS.md: roger
 
-A single-guild, owner-gated Discord assistant on OpenRouter. One process, five
-independent brains chosen by who is talking and where: Admin (owner, has tools),
-Ambient (anyone, no tools), Digest (scheduled), Spark (scheduled, no tools),
-Giga Brain (owner, read-only).
+A single-guild Discord assistant on OpenRouter. One process runs four brains.
 
-No agent framework. The admin brain is a hand-rolled tool loop so every step is
-inspectable and bounded.
+- **Admin** handles owner requests through a bounded, hand-rolled tool loop.
+- **Ambient** chats with anyone and has no tools.
+- **Curated** checks Scout's picks and can skip posting. Its public loop
+  stays off until `CURATED_CHANNEL_ID` is set. It checks daily at
+  `CURATED_HOUR` (default 07:00 in `TZ`) unless a positive
+  `CURATED_CHECK_INTERVAL_MINUTES` sets the interval instead.
+- **Giga Brain** gives the owner read-only analysis.
 
 ## Read first
 
