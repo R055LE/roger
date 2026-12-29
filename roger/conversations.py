@@ -66,6 +66,7 @@ class ConversationView(OwnerView):
         self.conversation = conversation
         if dm:
             self.resume.label = "Resume"
+            self.remove_item(self.review)
         else:
             self.remove_item(self.exit_mode)
 
@@ -87,6 +88,12 @@ class ConversationView(OwnerView):
                 "Fresh conversation. Use /roger here or continue privately.",
                 ephemeral=True, view=ConversationView(self.client, key),
             )
+
+    @discord.ui.button(label="Review here")
+    async def review(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        from roger.review import Query, browse
+
+        await browse(self.client, interaction, Query(interaction.channel_id))
 
     @discord.ui.button(label="Save task")
     async def save(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

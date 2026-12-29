@@ -31,12 +31,13 @@ These hold regardless of what any model outputs. They are the load-bearing part 
 
 - **§2.1 No privileged gateway intents.** The client uses `Intents.default()` — `message_content`,
   `members`, and `presences` stay **off** on the gateway connection itself, asserted at startup
-  (`_assert_non_privileged`). Roger only ever sees content in DMs, @mentions, and its own messages,
+  (`_assert_non_privileged`). On the gateway Roger sees content in DMs, @mentions, and its own messages,
   and never gets an ambient member cache or member-change event stream. Discord's privileged-intent
   gate on REST endpoints is a *separate*, independent toggle (an app-level Developer Portal switch,
   not something `Intents.default()` touches) — `roger/tools/members.py` uses it for one narrow,
   on-demand, uncached lookup; see its module docstring and ADR-0008 for why that doesn't weaken this
   invariant.
+  Owner-only `/review` uses application-level Message Content access on demand (ADR-0014).
 - **§2.2 Single-guild scope.** Commands are registered guild-scoped to `GUILD_ID`; the bot serves
   exactly one server and ignores everything else.
 - **§2.3 Owner gate before spend.** Admin actions require `user.id == OWNER_ID`, checked *before*

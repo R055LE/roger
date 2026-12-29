@@ -37,6 +37,12 @@ correctly, both in service of least privilege (ARCHITECTURE §2.4):
 **Gateway intents — Message Content and Presence stay OFF, always.** Roger asserts this at startup
 (against what its own gateway connection requests) and refuses to run if either is on.
 
+**Optional private history review.** With explicit operator approval, enable Message
+Content for the application in the Developer Portal. Leave gateway subscriptions
+unchanged. Roger checks the application flag on each review and both parties need
+View Channel and Read Message History. Test with a harmless message and verify
+that removing access stops pagination. Revoke the app flag to disable review.
+
 **Server Members — off by default, optional.** Leave it disabled unless you want `delete_role`'s
 confirm dialog and the `list_role_members` tool to show who currently holds a role (ADR-0008).
 Flipping this portal toggle does **not** give Roger a live member cache or member-change events —

@@ -37,12 +37,20 @@ visible in `/roger`. Set a new reminder to try again. An exact repeat of a
 completed or uncertain operation in the same conversation is blocked.
 Check Discord before starting a fresh conversation to do it again.
 
+## Private history review
+
+Use `/review` in a channel or thread, or choose a destination. Filter by
+member, keyword or dates (local YYYY-MM-DD, end exclusive). Each page
+scans up to 100 messages for 10 matches. Select a result for unfiltered
+surrounding context and save its link to a new task. Bodies stay in private
+Discord replies. Roger requires optional application access (see deploy).
+
 ## Security posture
 
 Security is structural, not prompt-deep:
 
-- **No privileged gateway intents.** `message_content`, `members`, and `presence` stay off. Roger
-  only sees content in DMs, @mentions, and its own messages — exactly what it needs.
+- **No privileged gateway intents.** `message_content`, `members`, and `presence` stay off. The private
+  history browser uses separate on-demand HTTP access (ADR-0014).
 - **Owner-gated.** Admin actions require `user.id == OWNER_ID`, checked before a single token is
   spent. Everyone else gets a canned reply and an audit row.
 - **Least privilege.** Never requests Administrator. Roles it creates always have zero permissions;
