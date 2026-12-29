@@ -459,6 +459,8 @@ class Store:
             await self._conn.execute(
                 "ALTER TABLE usage ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0"
             )
+        if not await self._has_column("admin_log", "conversation_id"):
+            await self._conn.execute("ALTER TABLE admin_log ADD COLUMN conversation_id TEXT")
         if not await self._has_column("audit", "request_id"):
             await self._conn.execute("ALTER TABLE audit ADD COLUMN request_id TEXT")
         if not await self._has_column("curated_delivery", "message_url"):
@@ -683,22 +685,22 @@ class Store:
     # --- admin conversation memory (owner multi-turn continuity) ---
 
     async def recent_admin(
-        self, user_id: int, channel_id: int, limit: int = 8
+        self, user_id: int, conversation_id: str, limit: int = 16
     ) -> list[dict[str, Any]]:
-        """The most recent admin request/answer turns for this owner+channel, oldest first."""
+        """Recent turns for this owner and conversation, oldest first."""
         cursor = await self._conn.execute(
-            "SELECT role, content FROM admin_log WHERE user_id = ? AND channel_id = ? "
+            "SELECT role, content FROM admin_log WHERE user_id = ? AND conversation_id = ? "
             "ORDER BY id DESC LIMIT ?",
-            (user_id, channel_id, limit),
+            (user_id, conversation_id, limit),
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in reversed(rows)]
 
-    async def add_admin(self, user_id: int, channel_id: int, role: str, content: str) -> None:
+    async def add_admin(self, user_id: int, conversation_id: str, role: str, content: str) -> None:
         await self._conn.execute(
-            "INSERT INTO admin_log (ts, user_id, channel_id, role, content) "
+            "INSERT INTO admin_log (ts, user_id, conversation_id, role, content) "
             "VALUES (?, ?, ?, ?, ?)",
-            (time.time(), user_id, channel_id, role, content),
+            (time.time(), user_id, conversation_id, role, content),
         )
         await self._conn.commit()
 

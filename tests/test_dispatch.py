@@ -3,13 +3,14 @@
 import json
 import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
 
 from roger import bot
 from roger.bot import Route, _JsonFormatter, _missing_permissions, classify_message
+from roger.conversations import AdminSessions, ConversationView
 from roger.request_context import current_request_id, request_context
 
 BOT = 111
@@ -95,6 +96,7 @@ async def test_owner_message_uses_ambient_without_admin(monkeypatch, guild, cont
         user=SimpleNamespace(id=BOT),
         llm=None,
         store=None,
+        sessions=AdminSessions(),
         ambient_limiter=None,
     )
     message = msg(OWNER, content, guild=guild, mentions=mentions)
@@ -112,8 +114,9 @@ async def test_roger_command_is_the_owner_gated_admin_entry(user_id):
     record_audit = AsyncMock()
     send = AsyncMock()
     client = SimpleNamespace(
-        settings=SimpleNamespace(owner_id=OWNER),
-        store=SimpleNamespace(record_audit=record_audit),
+        settings=SimpleNamespace(owner_id=OWNER, guild_id=9),
+        sessions=AdminSessions(),
+        store=SimpleNamespace(record_audit=record_audit, get_meta=AsyncMock(return_value="a")),
         _run_admin=run_admin,
     )
     interaction = SimpleNamespace(
@@ -128,6 +131,8 @@ async def test_roger_command_is_the_owner_gated_admin_entry(user_id):
     if user_id == OWNER:
         assert run_admin.await_args.args[:2] == ("make a channel", OWNER)
         assert send.await_args.args == ("done",)
+        assert send.await_args.kwargs["ephemeral"]
+        assert interaction.response.defer.await_args.kwargs["ephemeral"]
         record_audit.assert_not_awaited()
     else:
         run_admin.assert_not_awaited()
@@ -180,6 +185,7 @@ async def test_ambient_message_failure_logs_bound_request_id_and_resets(monkeypa
         user=SimpleNamespace(id=BOT),
         llm=None,
         store=None,
+        sessions=AdminSessions(),
         ambient_limiter=None,
     )
     message = msg(OTHER, "hello", guild=None)
@@ -259,3 +265,50 @@ def test_a_single_revoked_scope_is_named():
     perms = discord.Permissions(DOCUMENTED_INVITE)
     perms.update(manage_roles=False)
     assert _missing_permissions(perms) == ["Manage Roles"]
+
+
+async def test_explicit_handoff_and_exit(monkeypatch):
+    client = SimpleNamespace(
+        sessions=AdminSessions(), settings=SimpleNamespace(owner_id=OWNER, guild_id=9),
+        user=SimpleNamespace(id=BOT), _run_admin=AsyncMock(return_value="done"),
+        store=SimpleNamespace(recent_admin=AsyncMock(return_value=[])),
+    )
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=OTHER, send=AsyncMock()), guild_id=9,
+        response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+        followup=SimpleNamespace(send=AsyncMock()),
+    )
+    view = ConversationView(client, "abc")
+    assert not await view.interaction_check(interaction)
+    interaction.user.id = OWNER
+    assert await view.interaction_check(interaction)
+    await view.resume.callback(interaction)
+    assert client.sessions.current() == "abc"
+    message = msg(OWNER, "follow up", guild=None)
+    message.channel = SimpleNamespace(send=AsyncMock())
+    await bot.RogerClient.on_message(client, message)
+    assert client._run_admin.await_args.args[:3] == ("follow up", OWNER, "abc")
+    dm = message.channel.send.await_args.kwargs["view"]
+    await dm.exit_mode.callback(interaction)
+    assert client.sessions.current() is None
+    client.sessions.enter("abc")
+    client.sessions.deadline = 0
+    assert client.sessions.current() is None
+
+
+async def test_panel_spends_nothing_and_resets_conversation():
+    client = SimpleNamespace(
+        settings=SimpleNamespace(owner_id=OWNER, guild_id=9), sessions=AdminSessions(),
+        store=SimpleNamespace(get_meta=AsyncMock(return_value="a"), set_meta=AsyncMock()),
+        get_guild=Mock(return_value=None), _run_admin=AsyncMock(),
+    )
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=OWNER), channel_id=12, guild_id=9,
+        response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()),
+    )
+    await bot._handle_roger_request(client, interaction, None)
+    view = interaction.followup.send.await_args.kwargs["view"]
+    assert view.conversation == "a"
+    await view.new.callback(interaction)
+    assert client.store.set_meta.await_args.args[1] != "a"
+    client._run_admin.assert_not_called()

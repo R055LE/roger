@@ -50,13 +50,13 @@ async def _deny_all(_: str) -> bool:
 
 
 async def _remember(
-    store: Store, actor_id: int, channel_id: int | None, request: str, answer: str
+    store: Store, actor_id: int, conversation_id: str | None, request: str, answer: str
 ) -> None:
-    """Persist one completed turn so the next request in this channel has continuity."""
-    if channel_id is None:
+    """Persist one completed turn so the next request in this conversation has continuity."""
+    if conversation_id is None:
         return
-    await store.add_admin(actor_id, channel_id, "user", request)
-    await store.add_admin(actor_id, channel_id, "bot", answer)
+    await store.add_admin(actor_id, conversation_id, "user", request)
+    await store.add_admin(actor_id, conversation_id, "bot", answer)
 
 
 def _permission_audit_summary(result: dict[str, Any] | None) -> str | None:
@@ -120,7 +120,7 @@ async def handle_admin_request(
     store: Store,
     confirm: Confirmer | None = None,
     ctx: ToolContext | None = None,
-    channel_id: int | None = None,
+    conversation_id: str | None = None,
     notify_ops: NotifyOps | None = None,
 ) -> str:
     confirm = confirm or _deny_all
@@ -144,10 +144,10 @@ async def handle_admin_request(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": "Current server state:\n" + json.dumps(snap, default=str)},
     ]
-    # Short multi-turn memory for this owner+channel so follow-ups ("do that", "rename it")
+    # Short multi-turn memory for this conversation so follow-ups ("do that", "rename it")
     # have context. Only the request/answer text is kept — tool machinery stays transient.
-    if channel_id is not None:
-        for turn in await store.recent_admin(actor_id, channel_id):
+    if conversation_id is not None:
+        for turn in await store.recent_admin(actor_id, conversation_id):
             role = "assistant" if turn["role"] == "bot" else "user"
             messages.append({"role": role, "content": turn["content"]})
     messages.append({"role": "user", "content": request})
@@ -173,7 +173,7 @@ async def handle_admin_request(
                     answer = _permission_audit_summary(latest_permission_audit)
                 if answer is None:
                     answer = message.content or "(no response)"
-                await _remember(store, actor_id, channel_id, request, answer)
+                await _remember(store, actor_id, conversation_id, request, answer)
                 return answer
 
             messages.append(_assistant_message(message))

@@ -2,7 +2,7 @@
 
 Wires the skeleton and the admin brain: a non-privileged connection, the guild-scoped commands, the
 owner gate with audit logging, and message routing. Explicit ``/roger`` requests go to the admin
-brain, which keeps short per-channel memory; DMs, @mentions, and ``/chat`` go to the ambient brain;
+brain. Owner DMs can continue an explicitly activated admin conversation.
 Curated posts run on a configured daily or interval loop.
 """
 
@@ -19,6 +19,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from enum import Enum
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,7 @@ from roger.brains.ambient import AmbientLimiter, handle_ambient
 from roger.brains.curated import posting_capacity, run_curated_job
 from roger.brains.gigabrain import handle_gigabrain_request, run_gigabrain_suggestion
 from roger.config import Settings, load_settings
+from roger.conversations import AdminSessions, ConversationView, channel_conversation
 from roger.health import HEARTBEAT_PATH
 from roger.llm import LLM
 from roger.request_context import current_request_id, request_context
@@ -595,6 +597,7 @@ class RogerClient(discord.Client):
         self.llm = llm
         self.tree = app_commands.CommandTree(self)
         self._guild = discord.Object(id=settings.guild_id)
+        self.sessions = AdminSessions()
         self.ambient_limiter = AmbientLimiter(
             settings.ambient_rate_per_user,
             settings.ambient_rate_window_s,
@@ -724,6 +727,19 @@ class RogerClient(discord.Client):
             bot_user_id=self.user.id,
             guild_id=self.settings.guild_id,
         )
+        if route is Route.AMBIENT_DM and message.author.id == self.settings.owner_id:
+            conversation = self.sessions.current()
+            if conversation:
+                with request_context():
+                    async with self.sessions.lock:
+                        if conversation != self.sessions.current():
+                            await message.channel.send("Admin session changed. Please resend.")
+                            return
+                        self.sessions.enter(conversation)
+                        await _admin_reply(
+                            self, message.content, conversation, message.channel.send, dm=True,
+                        )
+                return
         if route in (Route.AMBIENT_DM, Route.AMBIENT_MENTION):
             with request_context():
                 try:
@@ -750,7 +766,7 @@ class RogerClient(discord.Client):
         self,
         request: str,
         actor_id: int,
-        channel_id: int,
+        conversation_id: str,
         send: Callable[..., Awaitable[Any]],
     ) -> str:
         guild = self.get_guild(self.settings.guild_id)
@@ -767,7 +783,7 @@ class RogerClient(discord.Client):
                 store=self.store,
                 confirm=confirm,
                 ctx=ctx,
-                channel_id=channel_id,
+                conversation_id=conversation_id,
                 notify_ops=self._post_ops,
             )
         except Exception:
@@ -920,7 +936,7 @@ def _register_commands(client: RogerClient) -> None:
         guild=client._guild,
     )
     @app_commands.describe(request="What you want Roger to do, in plain language.")
-    async def roger_cmd(interaction: discord.Interaction, request: str) -> None:
+    async def roger_cmd(interaction: discord.Interaction, request: str | None = None) -> None:
         await _handle_roger_request(client, interaction, request)
 
     @client.tree.command(
@@ -951,7 +967,7 @@ def _register_commands(client: RogerClient) -> None:
 
 
 async def _handle_roger_request(
-    client: RogerClient, interaction: discord.Interaction, request: str
+    client: RogerClient, interaction: discord.Interaction, request: str | None
 ) -> None:
     with request_context():
         user_id = interaction.user.id
@@ -970,12 +986,33 @@ async def _handle_roger_request(
             log.info("gate rejected /roger from non-owner %s", user_id)
             return
 
-        # Owner path. defer() up front — model + tool round-trips exceed Discord's 3s ack window.
-        await interaction.response.defer(thinking=True)
-        reply = await client._run_admin(
-            request, user_id, interaction.channel_id, interaction.followup.send
-        )
-        await _send_chunked(interaction.followup.send, reply)
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        async with client.sessions.lock:
+            conversation = await channel_conversation(client, interaction.channel_id)
+            send = partial(interaction.followup.send, ephemeral=True)
+            if not request:
+                guild = client.get_guild(client.settings.guild_id)
+                missing = _missing_permissions(guild.me.guild_permissions) if guild else ["server"]
+                await send(
+                    "**Roger · Admin**\nAsk /roger about channels, roles, permissions or posts.\n"
+                    "Missing permissions: " + (", ".join(missing) or "none"),
+                    view=ConversationView(client, conversation),
+                )
+                return
+            await _admin_reply(client, request, conversation, send)
+
+
+async def _admin_reply(
+    client: RogerClient, request: str, conversation: str, send: Callable[..., Awaitable[Any]],
+    *, dm: bool = False,
+) -> None:
+    reply = await client._run_admin(request, client.settings.owner_id, conversation, send)
+    chunks = _chunk(("**Admin** · " if dm else "") + reply)
+    for index, chunk in enumerate(chunks):
+        kwargs = {}
+        if index == len(chunks) - 1:
+            kwargs["view"] = ConversationView(client, conversation, dm=dm)
+        await send(chunk, allowed_mentions=discord.AllowedMentions.none(), **kwargs)
 
 
 async def _handle_gigabrain_request(
