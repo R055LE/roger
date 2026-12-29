@@ -33,13 +33,21 @@ from roger.brains.ambient import AmbientLimiter, handle_ambient
 from roger.brains.curated import posting_capacity, run_curated_job
 from roger.brains.gigabrain import handle_gigabrain_request, run_gigabrain_suggestion
 from roger.config import Settings, load_settings
-from roger.conversations import AdminSessions, ConversationView, channel_conversation
+from roger.conversations import (
+    AdminSessions,
+    ConversationView,
+    Reminder,
+    channel_conversation,
+    deliver_reminders,
+    show_tasks,
+)
 from roger.health import HEARTBEAT_PATH
 from roger.llm import LLM
 from roger.request_context import current_request_id, request_context
 from roger.store import AuditStatus, Store
 from roger.tools import executors
 from roger.tools.context import ToolContext
+from roger.work import Checkpoint
 
 log = logging.getLogger("roger")
 
@@ -598,6 +606,7 @@ class RogerClient(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self._guild = discord.Object(id=settings.guild_id)
         self.sessions = AdminSessions()
+        self.work = store.work(settings.owner_id, settings.guild_id)
         self.ambient_limiter = AmbientLimiter(
             settings.ambient_rate_per_user,
             settings.ambient_rate_window_s,
@@ -614,6 +623,10 @@ class RogerClient(discord.Client):
         # Guild-scoped sync is instant and never leaks the command to other servers.
         await self.tree.sync(guild=self._guild)
         await self._maybe_prune()  # tidy expired rows on boot; the watchdog repeats it daily
+        for row in await self.work.outstanding():
+            if row["delivery"] in ("sent", "unconfirmed"):
+                self.add_view(Reminder(self, row["conversation"]))
+        self._reminders.start()
         self._heartbeat.start()  # liveness for the Dockerfile HEALTHCHECK (always on)
         if self.settings.metrics_port:
             self._metrics_server = metrics.start_server(self.settings.metrics_port)
@@ -762,6 +775,18 @@ class RogerClient(discord.Client):
                     log.exception("ambient request failed for user %s", message.author.id)
                     raise
 
+    @tasks.loop(seconds=60)
+    async def _reminders(self) -> None:
+        try:
+            await deliver_reminders(self)
+            await self._maybe_prune()
+        except Exception:
+            log.warning("Reminder check failed. Delivery status is in /roger.")
+
+    @_reminders.before_loop
+    async def _before_reminders(self) -> None:
+        await self.wait_until_ready()
+
     async def _run_admin(
         self,
         request: str,
@@ -774,6 +799,8 @@ class RogerClient(discord.Client):
             return "I can't see the configured guild right now."
         confirm = _make_confirmer(send, self.settings.owner_id)
         ctx = ToolContext(llm=self.llm, store=self.store, settings=self.settings, client=self)
+        ctx.checkpoint = Checkpoint(self.work, conversation_id)
+        ctx.show_tasks = partial(show_tasks, self, send)
         try:
             return await handle_admin_request(
                 request=request,
@@ -922,6 +949,7 @@ class RogerClient(discord.Client):
         await self.wait_until_ready()
 
     async def close(self) -> None:
+        self._reminders.cancel()
         # Stop the metrics WSGI thread before the loop tears down; then hand off to discord.py.
         if self._metrics_server is not None:
             self._metrics_server.shutdown()
@@ -990,6 +1018,9 @@ async def _handle_roger_request(
         async with client.sessions.lock:
             conversation = await channel_conversation(client, interaction.channel_id)
             send = partial(interaction.followup.send, ephemeral=True)
+            row = await client.work.get(conversation)
+            if row and row["state"] in ("complete", "cancelled"):
+                conversation = await channel_conversation(client, interaction.channel_id, new=True)
             if not request:
                 guild = client.get_guild(client.settings.guild_id)
                 missing = _missing_permissions(guild.me.guild_permissions) if guild else ["server"]
@@ -998,6 +1029,7 @@ async def _handle_roger_request(
                     "Missing permissions: " + (", ".join(missing) or "none"),
                     view=ConversationView(client, conversation),
                 )
+                await show_tasks(client, send, await client.work.outstanding())
                 return
             await _admin_reply(client, request, conversation, send)
 

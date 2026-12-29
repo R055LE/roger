@@ -338,6 +338,7 @@ its message reference; seen state remains intact.
 | `curated_story` | Bounded current source pointers and unresolved questions for stable source event IDs (§9) |
 | `curated_story_decision` | Immutable story actions, reasons, changes, claims, and exact source snapshots, retained 90 days (§9) |
 | `ambient_log` | Ambient own-thread memory, per user+channel (§8) |
+| `admin_work` | Owner and guild scoped checkpoints, action receipts and reminder claims (ADR-0013). Open until resolved, then kept 30 days. |
 | `admin_log` | Owner admin memory, per conversation (§6) |
 | `gigabrain_log` | Owner gigabrain conversation memory, per channel (§12) |
 | `meta` | Small key/value bot state (persisted presence outfit, gigabrain's last-run date) — never pruned |

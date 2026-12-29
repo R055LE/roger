@@ -97,6 +97,7 @@ async def test_owner_message_uses_ambient_without_admin(monkeypatch, guild, cont
         llm=None,
         store=None,
         sessions=AdminSessions(),
+        work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
         ambient_limiter=None,
     )
     message = msg(OWNER, content, guild=guild, mentions=mentions)
@@ -116,6 +117,7 @@ async def test_roger_command_is_the_owner_gated_admin_entry(user_id):
     client = SimpleNamespace(
         settings=SimpleNamespace(owner_id=OWNER, guild_id=9),
         sessions=AdminSessions(),
+        work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
         store=SimpleNamespace(record_audit=record_audit, get_meta=AsyncMock(return_value="a")),
         _run_admin=run_admin,
     )
@@ -186,6 +188,7 @@ async def test_ambient_message_failure_logs_bound_request_id_and_resets(monkeypa
         llm=None,
         store=None,
         sessions=AdminSessions(),
+        work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
         ambient_limiter=None,
     )
     message = msg(OTHER, "hello", guild=None)
@@ -269,7 +272,9 @@ def test_a_single_revoked_scope_is_named():
 
 async def test_explicit_handoff_and_exit(monkeypatch):
     client = SimpleNamespace(
-        sessions=AdminSessions(), settings=SimpleNamespace(owner_id=OWNER, guild_id=9),
+        sessions=AdminSessions(),
+        work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
+        settings=SimpleNamespace(owner_id=OWNER, guild_id=9),
         user=SimpleNamespace(id=BOT), _run_admin=AsyncMock(return_value="done"),
         store=SimpleNamespace(recent_admin=AsyncMock(return_value=[])),
     )
@@ -299,6 +304,7 @@ async def test_explicit_handoff_and_exit(monkeypatch):
 async def test_panel_spends_nothing_and_resets_conversation():
     client = SimpleNamespace(
         settings=SimpleNamespace(owner_id=OWNER, guild_id=9), sessions=AdminSessions(),
+        work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
         store=SimpleNamespace(get_meta=AsyncMock(return_value="a"), set_meta=AsyncMock()),
         get_guild=Mock(return_value=None), _run_admin=AsyncMock(),
     )
@@ -307,7 +313,7 @@ async def test_panel_spends_nothing_and_resets_conversation():
         response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()),
     )
     await bot._handle_roger_request(client, interaction, None)
-    view = interaction.followup.send.await_args.kwargs["view"]
+    view = interaction.followup.send.await_args_list[0].kwargs["view"]
     assert view.conversation == "a"
     await view.new.callback(interaction)
     assert client.store.set_meta.await_args.args[1] != "a"

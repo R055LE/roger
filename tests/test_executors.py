@@ -441,6 +441,7 @@ async def test_confirm_gated_tools_have_a_real_preview():
     forum.add_post("existing post")
 
     args_by_tool = {
+        "save_task": schemas.SaveTaskArgs(objective="Check", notes="later"),
         "create_channel": CreateChannelArgs(name="new-room", kind="text", private=True),
         "edit_role": EditRoleArgs(role="DJs", name="Selectors"),
         "delete_role": DeleteRoleArgs(role="DJs"),

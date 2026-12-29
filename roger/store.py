@@ -20,6 +20,8 @@ from typing import Any
 import aiosqlite
 
 from roger.request_context import current_request_id
+from roger.work import SCHEMA as WORK_SCHEMA
+from roger.work import Work
 
 
 class AuditStatus(StrEnum):
@@ -388,7 +390,7 @@ class Store:
         self._db.row_factory = aiosqlite.Row
         await self._db.execute("PRAGMA journal_mode=WAL")
         await self._db.execute("PRAGMA foreign_keys=ON")
-        await self._db.executescript(_SCHEMA + _CURATED_DELIVERY_SCHEMA + ";")
+        await self._db.executescript(_SCHEMA + WORK_SCHEMA + _CURATED_DELIVERY_SCHEMA + ";")
         await self._migrate()
         await self._db.commit()
         # Legacy methods can roll back the shared connection between awaits. The
@@ -681,6 +683,9 @@ class Store:
             (time.time(), user_id, channel_id, role, content),
         )
         await self._conn.commit()
+
+    def work(self, owner: int, guild: int) -> Work:
+        return Work(self._conn, owner, guild)
 
     # --- admin conversation memory (owner multi-turn continuity) ---
 
@@ -1011,6 +1016,10 @@ class Store:
         transaction (after the commit) so it can actually shrink the file on disk.
         """
         cutoff_now = time.time() if now is None else now
+        await self._conn.execute(
+            "DELETE FROM admin_work WHERE state IN ('draft','complete','cancelled') AND updated<?",
+            (cutoff_now - 30 * _DAY_SECONDS,),
+        )
         deleted: dict[str, int] = {}
         for table, days in RETENTION_DAYS.items():
             cutoff = cutoff_now - days * _DAY_SECONDS
