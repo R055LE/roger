@@ -27,7 +27,7 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
-from roger import metrics
+from roger import metrics, review
 from roger.brains.admin import handle_admin_request
 from roger.brains.ambient import AmbientLimiter, handle_ambient
 from roger.brains.curated import posting_capacity, run_curated_job
@@ -47,6 +47,7 @@ from roger.request_context import current_request_id, request_context
 from roger.store import AuditStatus, Store
 from roger.tools import executors
 from roger.tools.context import ToolContext
+from roger.tools.guard import GuardError
 from roger.work import Checkpoint
 
 log = logging.getLogger("roger")
@@ -968,6 +969,30 @@ def _register_commands(client: RogerClient) -> None:
         await _handle_roger_request(client, interaction, request)
 
     @client.tree.command(
+        name="review", description="Browse history privately (owner only).", guild=client._guild,
+    )
+    @app_commands.describe(
+        channel="Text channel or thread (default: here)", member="Only this author",
+        start="First day, YYYY-MM-DD in server time", end="Exclusive end day, YYYY-MM-DD",
+        keyword="Text to match, ignoring case",
+    )
+    async def review_cmd(
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | discord.Thread | None = None,
+        member: discord.User | None = None, start: str | None = None, end: str | None = None,
+        keyword: str | None = None,
+    ) -> None:
+        try:
+            query = review.Query(
+                channel.id if channel else interaction.channel_id, member.id if member else None,
+                keyword, review.day(start, client.settings.tz), review.day(end, client.settings.tz),
+            )
+        except GuardError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+        await review.browse(client, interaction, query)
+
+    @client.tree.command(
         name="chat",
         description="Chat with Roger's ambient persona.",
         guild=client._guild,
@@ -1026,7 +1051,8 @@ async def _handle_roger_request(
                 missing = _missing_permissions(guild.me.guild_permissions) if guild else ["server"]
                 await send(
                     "**Roger · Admin**\nAsk /roger about channels, roles, permissions or posts.\n"
-                    "Missing permissions: " + (", ".join(missing) or "none"),
+                    f"Missing permissions: {', '.join(missing) or 'none'}\n"
+                    f"{review.access_status(client)} · /review for filters",
                     view=ConversationView(client, conversation),
                 )
                 await show_tasks(client, send, await client.work.outstanding())
@@ -1079,7 +1105,12 @@ async def _handle_status(client: RogerClient, interaction: discord.Interaction) 
         return
     guild = client.get_guild(client.settings.guild_id)
     body = await gather_status(store=client.store, settings=client.settings, guild=guild)
-    await interaction.response.send_message(f"```\n{body}\n```", ephemeral=True)
+    body += "\n" + review.access_status(client)
+    await interaction.response.defer(thinking=True, ephemeral=True)
+    for part in _chunk(body, limit=1980):
+        await interaction.followup.send(
+            f"```\n{part}\n```", ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
+        )
 
 
 async def _handle_chat(

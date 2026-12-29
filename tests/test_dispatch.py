@@ -307,6 +307,7 @@ async def test_panel_spends_nothing_and_resets_conversation():
         work=AsyncMock(get=AsyncMock(return_value=None), outstanding=AsyncMock(return_value=[])),
         store=SimpleNamespace(get_meta=AsyncMock(return_value="a"), set_meta=AsyncMock()),
         get_guild=Mock(return_value=None), _run_admin=AsyncMock(),
+        application_flags=discord.ApplicationFlags(),
     )
     interaction = SimpleNamespace(
         user=SimpleNamespace(id=OWNER), channel_id=12, guild_id=9,
