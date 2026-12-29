@@ -125,7 +125,12 @@ mention Roger nor arrive in a DM show up with empty content and are ignored by d
 | Guild, no mention | `IGNORE` | — |
 
 Slash commands bypass classification: `/roger <request>` → admin (owner-gated, guild only),
-`/chat <message>` → ambient (open to anyone). An owner DM or @mention cannot invoke admin tools.
+`/chat <message>` → ambient (open to anyone). A guild mention always stays conversational.
+Only the owner can use **Continue in DM** on a private `/roger` response. While active,
+owner DMs use that conversation's Admin memory, tools, approvals and budget. Exit, restart or
+30 minutes idle restores Ambient routing. The conversation ID survives separately in SQLite.
+New conversation changes the channel's active ID. A single owner lock serializes requests.
+`/roger` without a request opens the private controls without spending tokens.
 On the mention route the leading mention is stripped first so the model sees a clean request; an
 empty remainder is dropped.
 
@@ -134,7 +139,7 @@ empty remainder is dropped.
 `handle_admin_request` runs a bounded loop, decoupled from Discord so it stays testable:
 
 1. Log the request to the audit trail, then build the message list: a system prompt, the current
-   **server snapshot** (§7) as JSON, short **per-channel conversation memory** (owner follow-ups
+   **server snapshot** (§7) as JSON, short **per-conversation memory** (owner follow-ups
    like "rename it" have context — only request/answer text is kept, never tool machinery), and the
    new request.
 2. Call the model with the tool schemas. If it returns plain text, that's the answer — persist the
@@ -333,7 +338,7 @@ its message reference; seen state remains intact.
 | `curated_story` | Bounded current source pointers and unresolved questions for stable source event IDs (§9) |
 | `curated_story_decision` | Immutable story actions, reasons, changes, claims, and exact source snapshots, retained 90 days (§9) |
 | `ambient_log` | Ambient own-thread memory, per user+channel (§8) |
-| `admin_log` | Owner admin conversation memory, per channel (§6) |
+| `admin_log` | Owner admin memory, per conversation (§6) |
 | `gigabrain_log` | Owner gigabrain conversation memory, per channel (§12) |
 | `meta` | Small key/value bot state (persisted presence outfit, gigabrain's last-run date) — never pruned |
 

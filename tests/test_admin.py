@@ -580,7 +580,7 @@ async def test_admin_memory_persists_and_reloads(tmp_path):
             actor_id=1,
             llm=FakeLLM([_resp(content="Created #media.")]),
             store=store,
-            channel_id=42,
+            conversation_id="42",
         )
         assert out1 == "Created #media."
 
@@ -591,7 +591,7 @@ async def test_admin_memory_persists_and_reloads(tmp_path):
             actor_id=1,
             llm=_CapturingLLM([_resp(content="Done.")], sink),
             store=store,
-            channel_id=42,
+            conversation_id="42",
         )
         assert out2 == "Done."
         contents = [m["content"] for m in sink["messages"] if m.get("content")]
@@ -601,7 +601,7 @@ async def test_admin_memory_persists_and_reloads(tmp_path):
         await store.close()
 
 
-async def test_admin_memory_is_scoped_per_channel(tmp_path):
+async def test_admin_memory_is_scoped_per_conversation(tmp_path):
     store = await _open_store(tmp_path)
     try:
         await admin.handle_admin_request(
@@ -610,7 +610,7 @@ async def test_admin_memory_is_scoped_per_channel(tmp_path):
             actor_id=1,
             llm=FakeLLM([_resp(content="A done.")]),
             store=store,
-            channel_id=1,
+            conversation_id="1",
         )
         sink = {}
         await admin.handle_admin_request(
@@ -619,7 +619,7 @@ async def test_admin_memory_is_scoped_per_channel(tmp_path):
             actor_id=1,
             llm=_CapturingLLM([_resp(content="B done.")], sink),
             store=store,
-            channel_id=2,
+            conversation_id="2",
         )
         contents = [m["content"] for m in sink["messages"] if m.get("content")]
         assert not any("channel A request" in c for c in contents)  # no cross-channel bleed
