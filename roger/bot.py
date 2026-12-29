@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from functools import partial
@@ -28,7 +29,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from roger import metrics, review
-from roger.brains.admin import handle_admin_request
+from roger.brains.admin import handle_admin_request, run_validated_tool
 from roger.brains.ambient import AmbientLimiter, handle_ambient
 from roger.brains.curated import posting_capacity, run_curated_job
 from roger.brains.gigabrain import handle_gigabrain_request, run_gigabrain_suggestion
@@ -45,7 +46,7 @@ from roger.health import HEARTBEAT_PATH
 from roger.llm import LLM
 from roger.request_context import current_request_id, request_context
 from roger.store import AuditStatus, Store
-from roger.tools import executors
+from roger.tools import executors, moderation, schemas
 from roger.tools.context import ToolContext
 from roger.tools.guard import GuardError
 from roger.work import Checkpoint
@@ -170,12 +171,17 @@ class _ConfirmView(discord.ui.View):
 
     @discord.ui.button(label="Approve", style=discord.ButtonStyle.success, emoji="✅")
     async def approve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        self.value = True
+        if self.value is not None or self.is_finished():
+            return
+        self.value = False
         await interaction.response.edit_message(content="Approved.", view=None)
+        self.value = True
         self.stop()
 
     @discord.ui.button(label="Deny", style=discord.ButtonStyle.danger, emoji="❌")
     async def deny(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.value is not None or self.is_finished():
+            return
         self.value = False
         await interaction.response.edit_message(content="Denied.", view=None)
         self.stop()
@@ -191,8 +197,8 @@ def _make_confirmer(
             view=view,
             allowed_mentions=discord.AllowedMentions.none(),
         )
-        await view.wait()  # returns on click or timeout
-        return bool(view.value)  # None (timeout) -> False
+        expired = await view.wait()
+        return not expired and bool(view.value)
 
     return confirm
 
@@ -788,6 +794,43 @@ class RogerClient(discord.Client):
     async def _before_reminders(self) -> None:
         await self.wait_until_ready()
 
+    async def moderate(
+        self, interaction: discord.Interaction, args: schemas.RemoveTimeoutArgs,
+    ) -> None:
+        send = partial(interaction.followup.send, ephemeral=True)
+        if (interaction.user.id != self.settings.owner_id
+                or interaction.guild_id != self.settings.guild_id):
+            await send(CANNED_DENY)
+            return
+        guild = self.get_guild(self.settings.guild_id)
+        if not guild:
+            await send("Server unavailable.")
+            return
+        name = "timeout_member" if isinstance(args, schemas.TimeoutMemberArgs) else "remove_timeout"
+        with request_context():
+            async with self.sessions.lock:
+                result, status, detail = await run_validated_tool(
+                    schemas.REGISTRY[name], args, guild,
+                    _make_confirmer(send, self.settings.owner_id),
+                    ToolContext(client=self, settings=self.settings),
+                )
+                await self.store.record_audit(
+                    actor_id=interaction.user.id, brain="admin", tool=name,
+                    args=args.model_dump(), status=status, detail=detail,
+                )
+                if status != AuditStatus.OK:
+                    error = result.get("error") if status == AuditStatus.INVALID else None
+                    await send(error or ("Declined or expired." if status == AuditStatus.DENIED
+                                         else "Outcome uncertain. Check Discord before retrying."))
+                    return
+                key = uuid.uuid4().hex
+                expiry = result["timeout_until"]
+                action = f"Timed out until {expiry}" if expiry else "Timeout lifted"
+                await self.work.ensure(key, f"Review moderation of member {args.member}")
+                await self.work.update(key, notes=args.evidence or "", progress=action)
+                await send(f"{action} · member {args.member}. Set a follow-up?",
+                           view=ConversationView(self, key))
+
     async def _run_admin(
         self,
         request: str,
@@ -1052,7 +1095,8 @@ async def _handle_roger_request(
                 await send(
                     "**Roger · Admin**\nAsk /roger about channels, roles, permissions or posts.\n"
                     f"Missing permissions: {', '.join(missing) or 'none'}\n"
-                    f"{review.access_status(client)} · /review for filters",
+                    f"{review.access_status(client)} · /review for filters\n"
+                    f"{moderation.status(guild)}",
                     view=ConversationView(client, conversation),
                 )
                 await show_tasks(client, send, await client.work.outstanding())
@@ -1104,9 +1148,9 @@ async def _handle_status(client: RogerClient, interaction: discord.Interaction) 
         await interaction.response.send_message(CANNED_DENY, ephemeral=True)
         return
     guild = client.get_guild(client.settings.guild_id)
-    body = await gather_status(store=client.store, settings=client.settings, guild=guild)
-    body += "\n" + review.access_status(client)
     await interaction.response.defer(thinking=True, ephemeral=True)
+    body = await gather_status(store=client.store, settings=client.settings, guild=guild)
+    body += f"\n{review.access_status(client)}\n{moderation.status(guild)}"
     for part in _chunk(body, limit=1980):
         await interaction.followup.send(
             f"```\n{part}\n```", ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),

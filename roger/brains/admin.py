@@ -288,6 +288,13 @@ async def _run_tool(
     except (json.JSONDecodeError, ValidationError) as exc:
         return {"error": f"invalid arguments: {exc}"}, AuditStatus.INVALID, "arg validation"
 
+    return await run_validated_tool(spec, args, guild, confirm, ctx)
+
+
+async def run_validated_tool(
+    spec: schemas.ToolSpec, args: schemas.ToolArgs, guild: Any, confirm: Confirmer,
+    ctx: ToolContext | None,
+) -> tuple[dict[str, Any], AuditStatus, str | None]:
     checkpoint = ctx.checkpoint if ctx else None
     signature = None
     try:
@@ -307,6 +314,9 @@ async def _run_tool(
             await checkpoint.after(signature, None)
         return {"error": str(exc)}, AuditStatus.INVALID, "guard"
     except Exception as exc:  # surfaced to the model as a structured result, not raised
+        if isinstance(args, schemas.RemoveTimeoutArgs):
+            log.warning("Timeout change could not be verified")
+            return {"error": "Check Discord before retrying."}, AuditStatus.ERROR, "uncertain"
         log.exception("executor for %s failed", spec.name)
         return {"error": str(exc)}, AuditStatus.ERROR, "executor error"
 

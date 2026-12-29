@@ -440,7 +440,19 @@ async def test_confirm_gated_tools_have_a_real_preview():
     forum.add_tag("solved")
     forum.add_post("existing post")
 
+    guild.owner_id = 8
+    bot = guild.add_fetchable_member(guild.me.id, "Roger")
+    bot.guild_permissions = discord.Permissions(moderate_members=True)
+    bot.top_role = 5
+    target = guild.fetchable_members[5001]
+    target.bot = False
+    target.top_role = 1
+    target.guild_permissions = discord.Permissions.none()
+    target.is_timed_out = lambda: True
+    target.timed_out_until = datetime.now(UTC)
     args_by_tool = {
+        "timeout_member": schemas.TimeoutMemberArgs(member="5001", minutes=15, reason="spam"),
+        "remove_timeout": schemas.RemoveTimeoutArgs(member="5001", reason="resolved"),
         "save_task": schemas.SaveTaskArgs(objective="Check", notes="later"),
         "create_channel": CreateChannelArgs(name="new-room", kind="text", private=True),
         "edit_role": EditRoleArgs(role="DJs", name="Selectors"),

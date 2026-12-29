@@ -252,11 +252,9 @@ Confirm-gated, no new gateway intents, same shape as `edit_role`/`create_channel
       `list_invites`). Meatier schema (trigger type, keyword list, exempt roles/channels) — probably
       its own pass rather than bundled with the others.
 
-### 5.2 Timeout (temporary member mute) — needs a decision, not just code
-Closest in risk shape to `delete_role`: reversible (self-expiring), scoped, could reuse the on-demand
-`fetch_member` pattern from `members.py` instead of any new intent. Still touches a *member* directly,
-which `delete_role`'s reasoning explicitly didn't have to — a person isn't inert the way a
-zero-permission role is. Needs its own ADR-0007-style case before any code, not a silent add.
+### 5.2 Timeout (temporary member mute)
+
+Implemented with owner confirmation and live revalidation (ADR-0015).
 
 ### 5.3 Edit/delete Roger's own posted messages — **S** — idea only
 Roger already fully controls what it posts; editing or deleting its own message doesn't touch anyone
@@ -284,5 +282,4 @@ re-proposed:
   roles `delete_role` was narrowly scoped for (ADR-0007). Stays under the blanket no-delete rule.
 - **`kick`/`ban`/bulk-ban/prune-execute.** The literal named examples in §2.5's original invariant. A
   member isn't inert the way a role is, so the case is weaker than `delete_role`'s — not ruling it out
-  forever, but it needs its own explicit discussion (see 5.2 for the one already-floated candidate,
-  `timeout`, which is a materially smaller ask than these).
+  forever, but it needs its own explicit discussion beyond ADR-0015.

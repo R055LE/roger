@@ -179,6 +179,9 @@ Registry:
 
 | Tool | Mutates? | Confirm? |
 |---|---|---|
+| `list_tasks` | no | no |
+| `save_task` | owner checkpoint and optional DM reminder | yes |
+| `timeout_member` / `remove_timeout` | one member, reversible (ADR-0015) | yes |
 | `list_structure` | no | — |
 | `audit_permissions` | no | — |
 | `create_channel` | yes (read_only / private / per-role grants) | only when `private=True` (§2.8) |
@@ -221,10 +224,10 @@ invite codes and URLs so an active access capability never reaches the model. `l
 Manage Webhooks respectively — see `deploy/README.md`); `list_scheduled_events` needs none, since
 scheduled events aren't privileged data. Deliberately **not** built alongside these: `delete_channel`
 (channels carry message history — content-bearing, stays under the blanket no-delete rule per
-ADR-0007, unlike the zero-permission roles that rule was narrowed for) and anything that mutates or
-removes a *member*
-(timeout, kick, ban) — those reopen the no-destructive-tools invariant on a person rather than an
-inert object and need their own ADR-0007-style discussion before any code, not a silent add.
+ADR-0007, unlike the zero-permission roles that rule was narrowed for) and member
+removal (kick or ban). ADR-0015 permits a reversible, bounded timeout with owner
+confirmation. Both the browser and Admin use the same preview and live recheck.
+Discord enforces expiry without a background job.
 
 `add_member_role`/`remove_member_role` touch a member too, but deliberately weren't put in that
 same bucket: neither removes anyone from the server or restricts their access — a member keeps

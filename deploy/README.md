@@ -43,6 +43,12 @@ unchanged. Roger checks the application flag on each review and both parties nee
 View Channel and Read Message History. Test with a harmless message and verify
 that removing access stops pagination. Revoke the app flag to disable review.
 
+**Optional member moderation.** Moderate Members (Timeout Members in Discord)
+requires explicit approval. Grant it only if timeouts are wanted, and check
+Roger's position relative to the intended targets. The invite permissions
+below omit it. `/status` shows whether it is available. Revoking the permission
+blocks changes. Discord continues to enforce existing expiries.
+
 **Server Members — off by default, optional.** Leave it disabled unless you want `delete_role`'s
 confirm dialog and the `list_role_members` tool to show who currently holds a role (ADR-0008).
 Flipping this portal toggle does **not** give Roger a live member cache or member-change events —
