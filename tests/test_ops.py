@@ -44,7 +44,10 @@ async def test_curated_schedule_stays_off_without_a_channel(monkeypatch):
         monkeypatch.setenv(key, value)
     settings = Settings()
     assert settings.curated_channel_id is None
-    client = RogerClient(settings, store=object(), llm=object())
+    store = Mock()
+    store.work.return_value.outstanding = AsyncMock(return_value=[])
+    client = RogerClient(settings, store=store, llm=object())
+    monkeypatch.setattr(client._reminders, "start", Mock())
     monkeypatch.setattr(bot, "_register_commands", lambda _: None)
     monkeypatch.setattr(client.tree, "sync", AsyncMock())
     monkeypatch.setattr(client, "_maybe_prune", AsyncMock())
@@ -61,7 +64,10 @@ async def test_curated_schedule_uses_the_configured_daily_or_interval_policy(mon
                         owner_id=1, guild_id=2,
                         metrics_port=0, gigabrain_interval_days=0, ops_channel_id=None,
                         curated_channel_id=42, curated_check_interval_minutes=interval, tz="UTC")
-    client = RogerClient(settings, store=object(), llm=object())
+    store = Mock()
+    store.work.return_value.outstanding = AsyncMock(return_value=[])
+    client = RogerClient(settings, store=store, llm=object())
+    monkeypatch.setattr(client._reminders, "start", Mock())
     monkeypatch.setattr(bot, "_register_commands", lambda _: None)
     monkeypatch.setattr(client.tree, "sync", AsyncMock())
     monkeypatch.setattr(client, "_maybe_prune", AsyncMock())

@@ -16,3 +16,5 @@ class ToolContext:
     store: Any = None
     settings: Any = None
     client: Any = None
+    checkpoint: Any = None
+    show_tasks: Any = None

@@ -638,3 +638,57 @@ async def test_budget_exceeded_audit_detail_reflects_unit(tmp_path):
         assert any(r["detail"] == "daily $ cap" for r in rows)
     finally:
         await store.close()
+
+
+async def test_saves_work_on_cap_and_rechecks_permissions(tmp_path, monkeypatch):
+    from roger.tools.context import ToolContext
+    from roger.work import Checkpoint
+
+    store = await _open_store(tmp_path)
+    try:
+        work = store.work(1, 2)
+        applied = []
+        _patch_confirm_tool(monkeypatch, applied)
+        settings = SimpleNamespace(admin_max_tool_calls=1, tz="UTC")
+        ctx = ToolContext(settings=settings, checkpoint=Checkpoint(work, "a"))
+        llm = FakeLLM([
+            _resp(tool_calls=[_tool_call("1", "audit_permissions"), _tool_call("2", "edit_role")]),
+            _resp("partial"),
+        ])
+        await admin.handle_admin_request(request="fix roles", guild=object(), actor_id=1,
+                                         llm=llm, store=store, conversation_id="a", ctx=ctx)
+        assert (await work.outstanding())[0]["objective"] == "fix roles"
+        ctx.checkpoint = Checkpoint(work, "a")
+        llm = FakeLLM([
+            _resp(tool_calls=[_tool_call("3", "set_permissions")]), _resp("needs audit"),
+        ])
+        await admin.handle_admin_request(request="continue", guild=object(), actor_id=1,
+                                         llm=llm, store=store, conversation_id="a", ctx=ctx)
+        assert (await store.fetch_audit())[0]["detail"] == "permission audit required"
+        assert not applied
+    finally:
+        await store.close()
+
+
+async def test_confirm_local_time_and_schedule(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from roger.tools.context import ToolContext
+    from roger.work import Checkpoint, reminder_time
+
+    store = await _open_store(tmp_path)
+    try:
+        work = store.work(1, 2)
+        ctx = ToolContext(settings=SimpleNamespace(tz="America/Detroit"),
+                          checkpoint=Checkpoint(work, "a"))
+        confirm = AsyncMock(return_value=True)
+        args = '{"objective":"Review","notes":"Check #media","remind_at":"2099-01-01 09:00"}'
+        llm = FakeLLM([_resp(tool_calls=[_tool_call("1", "save_task", args)]), _resp("saved")])
+        await admin.handle_admin_request(request="remind me", guild=object(), actor_id=1,
+                                         llm=llm, store=store, conversation_id="a", ctx=ctx,
+                                         confirm=confirm)
+        assert "2099-01-01 09:00 America/Detroit" in confirm.await_args.args[0]
+        assert (await work.get("a"))["due"] == reminder_time("2099-01-01 14:00", "UTC")
+        assert (await work.get("a"))["state"] == "open"
+    finally:
+        await store.close()

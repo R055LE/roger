@@ -33,6 +33,12 @@ class ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SaveTaskArgs(ToolArgs):
+    objective: str = Field(min_length=1, max_length=350)
+    notes: str = Field(min_length=1, max_length=600)
+    remind_at: str | None = Field(default=None, max_length=16)
+
+
 class ListStructureArgs(ToolArgs):
     """No arguments — returns the full server structure."""
 
@@ -254,6 +260,14 @@ class ToolSpec:
 
 
 REGISTRY: dict[str, ToolSpec] = {
+    "save_task": ToolSpec(
+        "save_task", "Save this task for later with decisions, IDs and outstanding steps. "
+        "Optional reminder replaces any existing reminder. Use local YYYY-MM-DD HH:MM.",
+        SaveTaskArgs, requires_confirm=True,
+    ),
+    "list_tasks": ToolSpec(
+        "list_tasks", "Show outstanding tasks with controls for resuming one.", ToolArgs,
+    ),
     "list_structure": ToolSpec(
         name="list_structure",
         description="Return the server's categories, channels, and roles. Read-only.",

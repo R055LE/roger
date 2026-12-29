@@ -24,6 +24,19 @@ Roger is a single-guild, owner-gated Discord assistant with four separate "brain
 Design details — the routing table, the tool loop, the store schema, and the security invariants the
 source cites as `(§N)` — are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+## Pausing and resuming work
+
+Use **Save task** on a reply or ask Roger to save the next steps. Interrupted
+work appears in `/roger` automatically. Select an open task to resume in DMs,
+mark it complete, cancel it or set a reminder. **Remind me** takes
+`YYYY-MM-DD HH:MM` in the configured timezone. You can also ask in plain
+language. Check the proposed local time before approving.
+
+Reminders only send a DM. If delivery fails or is uncertain, the task stays
+visible in `/roger`. Set a new reminder to try again. An exact repeat of a
+completed or uncertain operation in the same conversation is blocked.
+Check Discord before starting a fresh conversation to do it again.
+
 ## Security posture
 
 Security is structural, not prompt-deep:

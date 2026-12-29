@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -41,7 +43,11 @@ SYSTEM_PROMPT = (
     "tools. If a request falls outside them, say so plainly — do not pretend. Keep replies short "
     "and factual; no personality flourishes. Before proposing or calling set_permissions, run "
     "audit_permissions and use its deterministic diagnosis; do not speculate about unrelated "
-    "configuration. The current server state is provided as JSON."
+    "configuration. The current server state is provided as JSON. "
+    "Use save_task to save work, defer a decision or set reminders. Ask for missing times. "
+    "Use list_tasks to resume other work and ask the owner to select it. "
+    "A checkpoint is context only. Never repeat completed actions or reuse past approvals. "
+    "Check current state before continuing. You cannot run future actions automatically."
 )
 
 
@@ -138,12 +144,19 @@ async def handle_admin_request(
         detail="request",
     )
 
+    checkpoint = ctx.checkpoint if ctx else None
+    if checkpoint:
+        prior = await checkpoint.start(request)
     snap = await executors.snapshot(guild)
     tools = schemas.openai_tools(list(schemas.REGISTRY))
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "system", "content": "Current server state:\n" + json.dumps(snap, default=str)},
     ]
+    if checkpoint:
+        now = datetime.now(ZoneInfo(settings.tz))
+        messages.append({"role": "system", "content": f"Local time: {now} ({settings.tz})"})
+        messages.append({"role": "assistant", "content": "Prior task context: " + prior})
     # Short multi-turn memory for this conversation so follow-ups ("do that", "rename it")
     # have context. Only the request/answer text is kept — tool machinery stays transient.
     if conversation_id is not None:
@@ -173,12 +186,16 @@ async def handle_admin_request(
                     answer = _permission_audit_summary(latest_permission_audit)
                 if answer is None:
                     answer = message.content or "(no response)"
+                if checkpoint:
+                    await checkpoint.finish(answer)
                 await _remember(store, actor_id, conversation_id, request, answer)
                 return answer
 
             messages.append(_assistant_message(message))
             for call in message.tool_calls:
                 if tool_calls_used >= max_tool_calls:
+                    if checkpoint:
+                        checkpoint.keep = True
                     await store.record_audit(
                         actor_id=actor_id,
                         brain="admin",
@@ -241,6 +258,8 @@ async def handle_admin_request(
                     status=status,
                     detail=detail,
                 )
+                if checkpoint and status in (AuditStatus.ERROR, AuditStatus.INVALID):
+                    checkpoint.keep = True
                 messages.append(_tool_message(call.id, result))
     except BudgetExceeded as exc:
         await store.record_audit(
@@ -269,14 +288,23 @@ async def _run_tool(
     except (json.JSONDecodeError, ValidationError) as exc:
         return {"error": f"invalid arguments: {exc}"}, AuditStatus.INVALID, "arg validation"
 
+    checkpoint = ctx.checkpoint if ctx else None
+    signature = None
     try:
         if spec.needs_confirm(args):
             diff = await executors.preview(spec.name, guild, args, ctx)
             if not await confirm(diff):
                 return {"status": "denied by owner"}, AuditStatus.DENIED, "owner denied"
+        reads = {"save_task", "preview_curated", "server_stats", "audit_permissions"}
+        if checkpoint and spec.name not in reads and not spec.name.startswith("list_"):
+            signature = await checkpoint.before(spec.name, args.model_dump(mode="json"))
         result = await executors.EXECUTORS[spec.name](guild, args, ctx)
+        if signature:
+            await checkpoint.after(signature, result)
         return result, AuditStatus.OK, None
     except GuardError as exc:
+        if signature:
+            await checkpoint.after(signature, None)
         return {"error": str(exc)}, AuditStatus.INVALID, "guard"
     except Exception as exc:  # surfaced to the model as a structured result, not raised
         log.exception("executor for %s failed", spec.name)

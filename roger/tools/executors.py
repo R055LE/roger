@@ -46,11 +46,32 @@ from roger.tools.schemas import (
     RemoveMemberRoleArgs,
     RemoveReactionArgs,
     ReplyToForumPostArgs,
+    SaveTaskArgs,
     ServerStatsArgs,
     SetNicknameArgs,
     SetPermissionsArgs,
     SetPresenceArgs,
 )
+from roger.work import reminder_time
+
+
+async def save_task(guild: Any, args: SaveTaskArgs, ctx: ToolContext) -> dict:
+    task = ctx.checkpoint
+    changes = {}
+    if args.remind_at:
+        changes.update(due=reminder_time(args.remind_at, ctx.settings.tz), delivery="pending")
+    await task.work.update(task.key, objective=args.objective, notes=args.notes, **changes)
+    task.keep = True
+    return {"saved": True, "reminder_set": args.remind_at}
+
+
+async def list_tasks(guild: Any, args: Any, ctx: ToolContext) -> dict:
+    rows = await ctx.checkpoint.work.outstanding()
+    if not ctx.checkpoint.keep:
+        rows = [r for r in rows if r["conversation"] != ctx.checkpoint.key]
+    await ctx.show_tasks(rows)
+    return {"tasks": [r["objective"] for r in rows[:20]], "total": len(rows)}
+
 
 # --------------------------------------------------------------------------- snapshot
 
@@ -1125,6 +1146,12 @@ async def preview(
     name: str, guild: discord.Guild, args: Any, ctx: ToolContext | None = None
 ) -> str:
     """Human-readable diff for a confirm-gated tool. Resolution errors surface before confirming."""
+    if name == "save_task":
+        text = f"Save task: {args.objective}\n{args.notes}"
+        if args.remind_at:
+            reminder_time(args.remind_at, ctx.settings.tz)
+            text += f"\nSet or replace reminder: {args.remind_at} {ctx.settings.tz}"
+        return text
     if name == "set_permissions":
         channel, planned = await _permission_plan(guild, args, ctx)
         lines = [f"#{channel.name}: complete overwrite replacements"]
@@ -1256,6 +1283,8 @@ async def preview(
 
 
 EXECUTORS = {
+    "save_task": save_task,
+    "list_tasks": list_tasks,
     "list_structure": list_structure,
     "audit_permissions": audit_permissions,
     "create_channel": create_channel,
