@@ -9,9 +9,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import discord
+from pydantic import ValidationError
 
 from roger.conversations import OwnerView, show_task
 from roger.tools.guard import GuardError
+from roger.tools.schemas import RemoveTimeoutArgs, TimeoutMemberArgs
 
 SCAN = 100
 PAGE = 10
@@ -149,6 +151,17 @@ class Evidence(OwnerView):
             raise GuardError("Author changed.")
         return message.jump_url
 
+    @discord.ui.select(
+        placeholder="Moderate this author",
+        options=[
+            discord.SelectOption(label=label, value=value)
+            for label, value in [("10 minutes", "10"), ("1 hour", "60"), ("1 day", "1440"),
+                                 ("Custom timeout", "custom"), ("Lift timeout", "lift")]
+        ],
+    )
+    async def moderate(self, interaction: discord.Interaction, item: discord.ui.Select) -> None:
+        await interaction.response.send_modal(Moderate(self, item.values[0]))
+
     @discord.ui.button(label="Save evidence to new task")
     async def save(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -161,6 +174,42 @@ class Evidence(OwnerView):
         await self.client.work.ensure(key, f"Review message from member {self.author}")
         await self.client.work.update(key, state="open", notes=url)
         await show_task(self.client, interaction, key)
+
+
+class Moderate(discord.ui.Modal, title="Review member timeout"):
+    def __init__(self, evidence: Evidence, preset: str):
+        super().__init__(timeout=300)
+        self.evidence = evidence
+        self.minutes = None
+        if preset != "lift":
+            self.minutes = discord.ui.TextInput(
+                default=None if preset == "custom" else preset, max_length=5,
+            )
+            self.add_item(discord.ui.Label(text="Minutes (1 to 40320)", component=self.minutes))
+        self.reason = discord.ui.TextInput(max_length=300)
+        self.add_item(discord.ui.Label(text="Reason for Discord audit log", component=self.reason))
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        client = self.evidence.client
+        if not await self.evidence.interaction_check(interaction):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            fields = dict(member=str(self.evidence.author), reason=self.reason.value,
+                          evidence=await self.evidence.source())
+            if self.minutes is None:
+                args = RemoveTimeoutArgs(**fields)
+            else:
+                args = TimeoutMemberArgs(**fields, minutes=int(self.minutes.value))
+        except (ValidationError, ValueError):
+            await interaction.followup.send(
+                "Use 1 to 40320 whole minutes and a one-line reason.", ephemeral=True,
+            )
+            return
+        except (GuardError, discord.DiscordException):
+            await interaction.followup.send("Message deleted or inaccessible.", ephemeral=True)
+            return
+        await client.moderate(interaction, args)
 
 
 async def browse(client: Any, interaction: discord.Interaction, query: Query, *,

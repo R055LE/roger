@@ -45,6 +45,15 @@ scans up to 100 messages for 10 matches. Select a result for unfiltered
 surrounding context and save its link to a new task. Bodies stay in private
 Discord replies. Roger requires optional application access (see deploy).
 
+## Member timeouts
+
+Choose **Moderate this author** on a selected message, or ask `/roger`
+to time out a member by mention or ID. Give a duration of 1 minute to
+28 days and a reason. Check the exact expiry before approving. Choose
+**Lift timeout** or ask Roger to lift it early. Both paths require a reason
+and confirmation. Use **Remind me** to check back later. The owner,
+administrators, bots and members at or above Roger's role are protected.
+
 ## Security posture
 
 Security is structural, not prompt-deep:
@@ -54,8 +63,8 @@ Security is structural, not prompt-deep:
 - **Owner-gated.** Admin actions require `user.id == OWNER_ID`, checked before a single token is
   spent. Everyone else gets a canned reply and an audit row.
 - **Least privilege.** Never requests Administrator. Roles it creates always have zero permissions;
-  access is granted through channel overwrites. No delete, kick, ban, or purge tools exist — Roger
-  creates and adjusts, never destroys, and every change to existing state is owner-confirmed.
+  access is granted through channel overwrites. Roger can delete a role with
+  confirmation. It has no kick, ban, purge or message deletion tools.
 - **Budgeted.** Per-brain daily token caps and a hard cap on tool calls per request.
 - **Untrusted item output is bounded.** Curated drafts use bounded Scout article evidence, require
   supporting excerpts, accept only HTTP(S) item links, and suppress Discord mentions on delivery.

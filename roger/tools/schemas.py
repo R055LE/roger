@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 # The only permissions expressible through set_permissions. Anything outside this allowlist is
 # unrepresentable — the model literally cannot ask for it (§7).
@@ -31,6 +31,32 @@ PermName = Literal[
 
 class ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class RemoveTimeoutArgs(ToolArgs):
+    member: str = Field(pattern=r"^(?:[1-9][0-9]{0,19}|<@!?[1-9][0-9]{0,19}>)$")
+    reason: str = Field(min_length=1, max_length=300)
+    evidence: str | None = Field(
+        default=None, pattern=r"^https://discord.com/channels/[0-9]+/[0-9]+/[0-9]+$",
+        max_length=120,
+    )
+    _preview: tuple | None = PrivateAttr(default=None)
+
+    @field_validator("member")
+    @classmethod
+    def numeric_member(cls, value: str) -> str:
+        return value.strip("<@!>")
+
+    @field_validator("reason")
+    @classmethod
+    def meaningful_reason(cls, value: str) -> str:
+        if not value.strip() or not value.isprintable():
+            raise ValueError("Give a short reason on one line.")
+        return value.strip()
+
+
+class TimeoutMemberArgs(RemoveTimeoutArgs):
+    minutes: int = Field(ge=1, le=28 * 24 * 60, strict=True)
 
 
 class SaveTaskArgs(ToolArgs):
@@ -260,6 +286,15 @@ class ToolSpec:
 
 
 REGISTRY: dict[str, ToolSpec] = {
+    "timeout_member": ToolSpec(
+        "timeout_member", "Timeout one member by ID or mention. Ask for minutes and reason. "
+        "Optional evidence is a Discord message link by that member.",
+        TimeoutMemberArgs, requires_confirm=True,
+    ),
+    "remove_timeout": ToolSpec(
+        "remove_timeout", "Lift an existing timeout by member ID or mention with a reason.",
+        RemoveTimeoutArgs, requires_confirm=True,
+    ),
     "save_task": ToolSpec(
         "save_task", "Save this task for later with decisions, IDs and outstanding steps. "
         "Optional reminder replaces any existing reminder. Use local YYYY-MM-DD HH:MM.",

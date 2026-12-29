@@ -13,7 +13,7 @@ from typing import Any
 
 import discord
 
-from roger.tools import members
+from roger.tools import members, moderation
 from roger.tools.context import ToolContext
 from roger.tools.guard import (
     GuardError,
@@ -1146,6 +1146,8 @@ async def preview(
     name: str, guild: discord.Guild, args: Any, ctx: ToolContext | None = None
 ) -> str:
     """Human-readable diff for a confirm-gated tool. Resolution errors surface before confirming."""
+    if name in ("timeout_member", "remove_timeout"):
+        return await moderation.preview(guild, args, ctx)
     if name == "save_task":
         text = f"Save task: {args.objective}\n{args.notes}"
         if args.remind_at:
@@ -1283,6 +1285,8 @@ async def preview(
 
 
 EXECUTORS = {
+    "timeout_member": moderation.apply_timeout,
+    "remove_timeout": moderation.apply_timeout,
     "save_task": save_task,
     "list_tasks": list_tasks,
     "list_structure": list_structure,
